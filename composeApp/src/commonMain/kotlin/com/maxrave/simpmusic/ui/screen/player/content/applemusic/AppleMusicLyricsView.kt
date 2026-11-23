@@ -50,6 +50,8 @@ import com.maxrave.simpmusic.ui.component.AppleMusicLyricPaddingX
 import com.maxrave.simpmusic.ui.component.LyricsOffsetFloatingControl
 import com.maxrave.simpmusic.ui.component.LyricsPromoLine
 import com.maxrave.simpmusic.ui.component.LyricsView
+import com.maxrave.simpmusic.ui.component.VocalSeparationBottomSheet
+import com.maxrave.simpmusic.ui.component.VocalSeparationFloatingButton
 import com.maxrave.simpmusic.ui.component.hasTiming
 import com.maxrave.simpmusic.ui.component.lyrics.ShareLyricsSheet
 import com.maxrave.simpmusic.ui.component.lyrics.toShareLyricsLines
@@ -63,6 +65,7 @@ import com.maxrave.simpmusic.ui.screen.player.content.NowPlayingContentState
 import com.maxrave.simpmusic.ui.screen.player.content.canVote
 import com.maxrave.simpmusic.viewModel.LyricsProvider
 import com.maxrave.simpmusic.viewModel.NowPlayingScreenData
+import com.maxrave.simpmusic.viewModel.SharedViewModel
 import com.maxrave.simpmusic.viewModel.UIEvent
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
@@ -104,9 +107,13 @@ internal fun AppleMusicLyricsView(
     showBottomCluster: Boolean = true,
     onBack: (() -> Unit)? = null,
     dataStoreManager: DataStoreManager = koinInject(),
+    sharedViewModel: SharedViewModel = koinInject(),
 ) {
     val localDensity = LocalDensity.current
     val lyricsData = state.screenData.lyricsData
+    val karaokeEnabled by sharedViewModel.karaokeEnabled.collectAsStateWithLifecycle()
+    val karaokeVocalReduction by sharedViewModel.karaokeVocalReduction.collectAsStateWithLifecycle()
+    var showKaraokeSheet by rememberSaveable { mutableStateOf(false) }
 
     // LyricsView applies AppleMusicLyricPaddingX ITSELF, but only on its Apple Music branch — its
     // Classic branch renders LyricsLineItem, which has no horizontal padding of its own. So this
@@ -114,7 +121,7 @@ internal fun AppleMusicLyricsView(
     // the header right above them sits at 20dp. Same split the fullscreen sheet already does:
     // the caller contributes whatever the renderer does not, so the TOTAL is the same either way.
     val lyricsStyle by dataStoreManager.lyricsStyle.collectAsStateWithLifecycle(DataStoreManager.LYRICS_STYLE_APPLE_MUSIC)
-    val rendererOwnsGutter = lyricsStyle == DataStoreManager.LYRICS_STYLE_APPLE_MUSIC && isLyricsBlurSupported()
+    val rendererOwnsGutter = lyricsStyle == DataStoreManager.LYRICS_STYLE_APPLE_MUSIC
 
     // Apple hands the whole page to the lyrics once you stop touching it, and brings the transport
     // back the moment you touch it again. rememberSaveable so a rotation does not yank the
@@ -195,15 +202,10 @@ internal fun AppleMusicLyricsView(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            // The lines dissolve at both edges instead of being guillotined by
-                            // the header/cluster — applied from OUTSIDE the component.
-                            // Softer bottom fade than the top: a lyric line is ~54dp tall, and a
-                            // 44dp fade dissolved most of the last visible line.
-                            .appleMusicVerticalFadeEdges(topFade = 28.dp, bottomFade = 18.dp)
-                            // Zero under the Apple Music renderer, which insets its own lines so
-                            // its blur has margin to spill into; the full gutter under Classic,
-                            // which insets nothing. Applied AFTER the fade so the fade still spans
-                            // the full width.
+                            // AppleMusicSpringLyricsView owns the 12% DstIn edge fade; keep edge fade only for Classic style.
+                            .let { mod ->
+                                if (rendererOwnsGutter) mod else mod.appleMusicVerticalFadeEdges(topFade = 28.dp, bottomFade = 18.dp)
+                            }
                             .padding(horizontal = if (rendererOwnsGutter) 0.dp else AppleMusicLyricPaddingX),
                     backgroundColor = Color.Transparent,
                     footerContent = {
@@ -299,9 +301,34 @@ internal fun AppleMusicLyricsView(
                         }
                         AppleMusicFloatingCircleButton(icon = SimpIcons.Share, onClick = { showShareSheet = true })
                         AppleMusicFloatingCircleButton(icon = SimpIcons.OpenInFull, onClick = { actions.onShowFullscreenLyrics() })
+                        if (sharedViewModel.isKaraokeSupported()) {
+                            VocalSeparationFloatingButton(
+                                enabled = karaokeEnabled,
+                                vocalReduction = karaokeVocalReduction,
+                                onClick = {
+                                    interactionTick++
+                                    showKaraokeSheet = true
+                                },
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        if (showKaraokeSheet) {
+            VocalSeparationBottomSheet(
+                enabled = karaokeEnabled,
+                vocalReduction = karaokeVocalReduction,
+                onEnabledChange = { sharedViewModel.setKaraokeEnabled(it) },
+                onReductionChange = { sharedViewModel.previewKaraokeVocalReduction(it) },
+                onReductionCommit = { sharedViewModel.commitKaraokeVocalReduction(it) },
+                onReset = {
+                    sharedViewModel.setKaraokeEnabled(false)
+                    sharedViewModel.commitKaraokeVocalReduction(0f)
+                },
+                onDismiss = { showKaraokeSheet = false },
+            )
         }
 
         if (showShareSheet && lyricsData != null) {

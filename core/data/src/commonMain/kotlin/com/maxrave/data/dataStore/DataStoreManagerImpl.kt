@@ -15,6 +15,7 @@ import com.maxrave.domain.data.model.network.ProxyConfiguration
 import com.maxrave.domain.data.player.ReverbPreset
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.manager.DataStoreManager.Values.AI_PROVIDER_GEMINI
+import com.maxrave.domain.manager.DataStoreManager.Values.BETTER_LYRICS
 import com.maxrave.domain.manager.DataStoreManager.Values.FALSE
 import com.maxrave.domain.manager.DataStoreManager.Values.GITHUB
 import com.maxrave.domain.manager.DataStoreManager.Values.LOCAL_PLAYLIST_FILTER_OLDER_FIRST
@@ -483,7 +484,7 @@ internal class DataStoreManagerImpl(
 
     override val lyricsProvider =
         settingsDataStore.data.map { preferences ->
-            preferences[LYRICS_PROVIDER] ?: SIMPMUSIC
+            preferences[LYRICS_PROVIDER] ?: BETTER_LYRICS
         }
 
     override suspend fun setLyricsProvider(provider: String) {
@@ -780,15 +781,17 @@ internal class DataStoreManagerImpl(
         }
     }
 
-    override val karaokeGuideVocalLevel: Flow<Float> =
+    override val karaokeVocalReduction: Flow<Float> =
         settingsDataStore.data.map { preferences ->
-            (preferences[KARAOKE_GUIDE_VOCAL_LEVEL]?.toFloatOrNull() ?: 0f).coerceIn(0f, 0.4f)
+            val raw = preferences[KARAOKE_VOCAL_REDUCTION] ?: 1.0f
+            if (raw.isNaN()) 1.0f else raw.coerceIn(0f, 1f)
         }
 
-    override suspend fun setKaraokeGuideVocalLevel(level: Float) {
+    override suspend fun setKaraokeVocalReduction(level: Float) {
+        val clamped = if (level.isNaN()) 1.0f else level.coerceIn(0f, 1f)
         withContext(Dispatchers.IO) {
             settingsDataStore.edit { settings ->
-                settings[KARAOKE_GUIDE_VOCAL_LEVEL] = level.coerceIn(0f, 0.4f).toString()
+                settings[KARAOKE_VOCAL_REDUCTION] = clamped
             }
         }
     }
@@ -1942,7 +1945,7 @@ internal class DataStoreManagerImpl(
         val REVERB_PRESET = stringPreferencesKey("reverb_preset")
         val REVERB_MIX = stringPreferencesKey("reverb_mix")
         val KARAOKE_ENABLED = stringPreferencesKey("karaoke_enabled")
-        val KARAOKE_GUIDE_VOCAL_LEVEL = stringPreferencesKey("karaoke_guide_vocal_level")
+        val KARAOKE_VOCAL_REDUCTION = floatPreferencesKey("karaoke_vocal_reduction")
         val SPOTIFY_CANVAS = stringPreferencesKey("spotify_canvas")
         val AM_ANIMATED_ARTWORK = stringPreferencesKey("am_animated_artwork")
         val SPOTIFY_CLIENT_TOKEN = stringPreferencesKey("spotify_client_token")

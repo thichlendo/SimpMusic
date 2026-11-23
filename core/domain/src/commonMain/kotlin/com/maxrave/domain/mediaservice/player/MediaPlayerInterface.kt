@@ -1,5 +1,6 @@
 package com.maxrave.domain.mediaservice.player
 
+import com.maxrave.common.AppleMusicKaraokeConfig
 import com.maxrave.domain.data.player.AudioEffects
 import com.maxrave.domain.data.player.AudioOutput
 import com.maxrave.domain.data.player.GenericMediaItem
@@ -207,14 +208,28 @@ interface MediaPlayerInterface {
      */
     fun setAudioEffects(effects: AudioEffects) = Unit
 
-    /**
-     * Toggle real-time Karaoke vocal reduction and guide vocal blend (`0f..0.4f`).
-     * Default no-op so backends without a stereo vocal processor ignore it.
-     */
+    /** Real-time Karaoke vocal removal toggle state. */
+    val karaokeEnabled: StateFlow<Boolean>
+        get() = DEFAULT_KARAOKE_ENABLED
+
+    /** Real-time Karaoke vocal reduction amount in `0f..1f`. */
+    val karaokeVocalReduction: StateFlow<Float>
+        get() = DEFAULT_KARAOKE_REDUCTION
+
+    /** True on backends that support real-time PCM Karaoke processing. */
+    fun isKaraokeSupported(): Boolean = false
+
     fun setKaraoke(
         enabled: Boolean,
-        guideVocalLevel: Float,
+        vocalReduction: Float,
     ) = Unit
+
+    /**
+     * Hardware-latency-compensated playback clock in ms for synchronized lyrics rendering.
+     */
+    fun getSynchronizedPlaybackPositionMs(): Long = (currentPosition - getAudioOutputLatencyMs()).coerceAtLeast(0L)
+
+    fun getAudioOutputLatencyMs(): Long = AppleMusicKaraokeConfig.AUDIO_OUTPUT_LATENCY_MS
 
     /**
      * The outputs this player can render into right now, with the one the sound is leaving by
@@ -267,3 +282,5 @@ interface MediaPlayerInterface {
 
 // What a backend that cannot list its outputs reports: nothing, and never anything else.
 private val NO_AUDIO_OUTPUTS: StateFlow<List<AudioOutput>> = MutableStateFlow(emptyList())
+private val DEFAULT_KARAOKE_ENABLED: StateFlow<Boolean> = MutableStateFlow(false)
+private val DEFAULT_KARAOKE_REDUCTION: StateFlow<Float> = MutableStateFlow(1.0f)

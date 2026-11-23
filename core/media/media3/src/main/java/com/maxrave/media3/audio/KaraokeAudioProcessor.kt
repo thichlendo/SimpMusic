@@ -13,25 +13,21 @@ import kotlin.math.roundToInt
 /**
  * Media3 [AudioProcessor] for real-time Karaoke vocal reduction on PCM 16-bit Stereo streams.
  *
- * Splits each channel with a 1st-order ~220 Hz low-pass filter to preserve bass/kick (`lowL`/`lowR`),
- * removes the center-panned mid/high vocal signal (`centerMid = 0.5f * (midL + midR)`) while keeping
- * stereo accompaniment (`sideL`, `sideR`), and blends back `guideVocalLevel * centerMid`.
+ * Uses a 1st-order 150 Hz low-pass filter to preserve kick/bass (`lowL`/`lowR`), cancels center
+ * vocals on the high-pass band via OOPS (`side = (highL - highR) * 0.5f`), and blends smoothly
+ * with the original stereo signal via [vocalReduction] (`0f..1f`).
  */
 @UnstableApi
 class KaraokeAudioProcessor(
-    private val enabledProvider: (() -> Boolean)? = null,
-    private val guideVocalProvider: (() -> Float)? = null,
+    private val vocalReductionProvider: (() -> Float)? = null,
 ) : BaseAudioProcessor() {
     @Volatile
-    var isKaraokeEnabled: Boolean = false
-
-    @Volatile
-    var guideVocalLevel: Float = 0.0f
+    var vocalReduction: Float = 0.0f
 
     private var lpfAlpha = 0f
     private var lowL = 0f
     private var lowR = 0f
-    private var wasEnabled = false
+    private var wasActive = false
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT ||
@@ -46,8 +42,8 @@ class KaraokeAudioProcessor(
         return inputAudioFormat
     }
 
-    // isActive() is intentionally NOT overridden so BaseAudioProcessor keeps this processor active
-    // for PCM 16-bit Stereo regardless of runtime toggle state and drops unsupported/mono formats.
+    // Never override isActive(): BaseAudioProcessor keeps this processor active for PCM 16-bit
+    // Stereo across the entire playback session so toggling Karaoke mid-track causes zero glitches.
 
     override fun onFlush() {
         lowL = 0f
@@ -58,7 +54,7 @@ class KaraokeAudioProcessor(
         lowL = 0f
         lowR = 0f
         lpfAlpha = 0f
-        wasEnabled = false
+        wasActive = false
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -66,22 +62,22 @@ class KaraokeAudioProcessor(
         if (remaining == 0) return
 
         val output = replaceOutputBuffer(remaining)
-        val enabled = enabledProvider?.invoke() ?: isKaraokeEnabled
-        if (!enabled) {
-            if (wasEnabled) {
+        val raw = vocalReductionProvider?.invoke() ?: vocalReduction
+        val reduction = if (raw.isNaN()) 0f else raw.coerceIn(0f, 1f)
+        if (reduction <= 0f) {
+            if (wasActive) {
                 lowL = 0f
                 lowR = 0f
-                wasEnabled = false
+                wasActive = false
             }
             output.put(inputBuffer)
             output.flip()
             return
         }
 
-        wasEnabled = true
-        val rawGuide = guideVocalProvider?.invoke() ?: guideVocalLevel
-        val guide = if (rawGuide.isNaN()) 0f else rawGuide.coerceIn(0f, MAX_GUIDE_VOCAL_LEVEL)
+        wasActive = true
         val alpha = lpfAlpha
+        val dry = 1f - reduction
 
         inputBuffer.order(ByteOrder.nativeOrder())
         while (inputBuffer.remaining() >= STEREO_PCM16_FRAME_BYTES) {
@@ -91,16 +87,15 @@ class KaraokeAudioProcessor(
             lowL += alpha * (l - lowL)
             lowR += alpha * (r - lowR)
 
-            val midL = l - lowL
-            val midR = r - lowR
+            val highL = l - lowL
+            val highR = r - lowR
+            val side = (highL - highR) * 0.5f
 
-            val centerMid = 0.5f * (midL + midR)
-            val sideL = midL - centerMid
-            val sideR = midR - centerMid
+            val karaokeL = lowL + side
+            val karaokeR = lowR - side
 
-            val guideMid = guide * centerMid
-            val outL = (lowL + sideL + guideMid).coerceIn(PCM16_MIN, PCM16_MAX).roundToInt().toShort()
-            val outR = (lowR + sideR + guideMid).coerceIn(PCM16_MIN, PCM16_MAX).roundToInt().toShort()
+            val outL = (l * dry + karaokeL * reduction).coerceIn(PCM16_MIN, PCM16_MAX).roundToInt().toShort()
+            val outR = (r * dry + karaokeR * reduction).coerceIn(PCM16_MIN, PCM16_MAX).roundToInt().toShort()
 
             output.putShort(outL)
             output.putShort(outR)
@@ -112,8 +107,7 @@ class KaraokeAudioProcessor(
     }
 
     private companion object {
-        const val CUTOFF_HZ = 220.0
-        const val MAX_GUIDE_VOCAL_LEVEL = 0.4f
+        const val CUTOFF_HZ = 150.0
         const val PCM16_MIN = -32_768f
         const val PCM16_MAX = 32_767f
         const val STEREO_PCM16_FRAME_BYTES = 4

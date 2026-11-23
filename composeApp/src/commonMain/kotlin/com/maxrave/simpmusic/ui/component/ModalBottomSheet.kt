@@ -1500,7 +1500,7 @@ fun NowPlayingBottomSheet(
                     DataStoreManager.LRCLIB -> 1
                     DataStoreManager.YOUTUBE -> 2
                     DataStoreManager.BETTER_LYRICS -> 3
-                    else -> 0
+                    else -> 3
                 },
             )
         }
@@ -1576,7 +1576,7 @@ fun NowPlayingBottomSheet(
                                     1 -> DataStoreManager.LRCLIB
                                     2 -> DataStoreManager.YOUTUBE
                                     3 -> DataStoreManager.BETTER_LYRICS
-                                    else -> DataStoreManager.SIMPMUSIC
+                                    else -> DataStoreManager.BETTER_LYRICS
                                 },
                             ),
                         )

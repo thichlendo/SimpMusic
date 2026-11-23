@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.maxrave.common.AppleMusicKaraokeConfig
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.data.model.lyrics.RomanizationDictionaryState
 import com.maxrave.domain.data.model.lyrics.RomanizationLanguage
@@ -119,7 +120,7 @@ private const val PLAYHEAD_TICK_MS = 50L
 
 // Compensates typical Android audio sink / mixer output buffer latency so lyrics match heard audio.
 internal const val AUDIO_OUTPUT_LATENCY_MS = 50L
-private const val MANUAL_SCROLL_RESUME_DELAY_MS = 3_000L
+private const val MANUAL_SCROLL_RESUME_DELAY_MS = AppleMusicKaraokeConfig.MANUAL_SCROLL_RESUME_DELAY_MS
 
 internal class PlayheadInterpolator {
     private var initialized = false
@@ -591,7 +592,7 @@ fun LyricsView(
     // though Settings hides the option below Android 12 — a DataStore restored from a backup, or
     // carried to another device, can still hold APPLE_MUSIC on a phone that cannot draw it.
     val lyricsStyle by dataStoreManager.lyricsStyle.collectAsStateWithLifecycle(DataStoreManager.LYRICS_STYLE_APPLE_MUSIC)
-    val appleStyle = lyricsStyle == DataStoreManager.LYRICS_STYLE_APPLE_MUSIC && isLyricsBlurSupported()
+    val appleStyle = lyricsStyle == DataStoreManager.LYRICS_STYLE_APPLE_MUSIC
 
     // Read here for the same reason the style is: all four call sites want the user's one choice,
     // so threading it through each of them would be four copies of the same lookup. The stored
@@ -703,20 +704,39 @@ fun LyricsView(
     }
 
     LaunchedEffect(activeLineIndex, displayLines, appleStyle) {
-        if (activeLineIndex < 0 || isDragging || userScrolledManually) return@LaunchedEffect
+        if (appleStyle || activeLineIndex < 0 || isDragging || userScrolledManually) return@LaunchedEffect
         if (lyricsData.lyrics.syncType == "LINE_SYNCED" || lyricsData.lyrics.syncType == "RICH_SYNCED") {
-            if (appleStyle) {
-                // NEAR the top, not against it: Apple leaves exactly ONE physical row of the
-                // previous lyric visible above the line being sung. Scrolling to `index - 1`
-                // instead — which is what this did first — anchors the whole previous ITEM, and a
-                // lyric that wraps is one item spanning two or three rows, so the entire wrapped
-                // block hung above the sung line. Anchoring the sung line itself and backing off by
-                // one row's height is row-accurate no matter how the previous line wrapped.
-                listState.animateScrollAndAnchorItemTop(activeLineIndex, -exposedRowPx, stagger)
-            } else {
-                listState.animateScrollAndCentralizeItem(activeLineIndex)
-            }
+            listState.animateScrollAndCentralizeItem(activeLineIndex)
         }
+    }
+
+    if (appleStyle) {
+        val origTranslated =
+            remember(lyricsData.lyrics.lines, lyricsData.translatedLyrics?.first?.lines) {
+                buildSyncedTranslatedWordsByLineIndex(
+                    originalLines = lyricsData.lyrics.lines.orEmpty(),
+                    translatedLines = lyricsData.translatedLyrics?.first?.lines.orEmpty(),
+                    thresholdMs = 1000L,
+                )
+            }
+        AppleMusicSpringLyricsView(
+            lyricsData = lyricsData,
+            playheadState = playheadState,
+            trackDurationMs = timeLine.value.total,
+            translatedWordsByOrigIndex = origTranslated,
+            romanizationLanguages = romanizationLanguages,
+            japaneseDictionaryReady = japaneseDictionaryReady,
+            romanizer = romanizer,
+            onLineSeekMs = { targetMs ->
+                val total = timeLine.value.total
+                if (total > 0L) {
+                    onLineClick((targetMs.toFloat() * 100f / total.toFloat()).coerceIn(0f, 100f))
+                }
+            },
+            modifier = modifier,
+            footerContent = footerContent,
+        )
+        return
     }
 
     BoxWithConstraints(modifier = modifier) {

@@ -283,15 +283,15 @@ interface DataStoreManager {
 
     suspend fun setReverbMix(mix: Float)
 
-    /** Whether real-time Karaoke vocal removal is enabled in the audio pipeline. */
+    /** Real-time Karaoke vocal removal toggle ("TRUE" or "FALSE"). */
     val karaokeEnabled: Flow<String>
 
     suspend fun setKaraokeEnabled(enabled: Boolean)
 
-    /** Guide vocal blend level in Karaoke mode, 0f..0.4f. */
-    val karaokeGuideVocalLevel: Flow<Float>
+    /** Real-time Karaoke vocal reduction amount in `0f..1f` (`0f` = original, `1f` = max removal). */
+    val karaokeVocalReduction: Flow<Float>
 
-    suspend fun setKaraokeGuideVocalLevel(level: Float)
+    suspend fun setKaraokeVocalReduction(level: Float)
 
     val syncFollowToYouTube: Flow<String>
 

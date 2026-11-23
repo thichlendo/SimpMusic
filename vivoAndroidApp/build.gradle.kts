@@ -193,6 +193,11 @@ sentry {
         includeDependenciesReport.set(false)
         includeSourceContext.set(false)
         includeNativeSources.set(false)
+        tracingInstrumentation.enabled.set(false)
     }
     telemetry.set(false)
+}
+
+configurations.all {
+    exclude(group = "com.charleskorn.kaml", module = "kaml-jvm")
 }

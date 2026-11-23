@@ -1574,6 +1574,7 @@ class SharedViewModel(
         song: SongEntity,
         artist: String?,
         duration: Int,
+        allowYouTubeFallback: Boolean = true,
     ) {
         lyricsCanvasRepository.getSimpMusicLyrics(videoId).collectLatest {
             Logger.d(tag, "Get SimpMusic Lyrics for $videoId: ${it::class.simpleName}")
@@ -1605,6 +1606,7 @@ class SharedViewModel(
                     song,
                     (artist ?: ""),
                     duration,
+                    allowYouTubeFallback = allowYouTubeFallback,
                 )
             }
         }
@@ -1615,6 +1617,7 @@ class SharedViewModel(
         song: SongEntity,
         artist: String?,
         duration: Int,
+        fallbackToSimpMusic: Boolean = true,
     ) {
         lyricsCanvasRepository
             .getYouTubeCaption(dataStoreManager.youtubeSubtitleLanguage.first(), videoId)
@@ -1650,12 +1653,21 @@ class SharedViewModel(
                     }
 
                     else -> {
-                        getSimpMusicLyrics(
-                            videoId,
-                            song,
-                            (artist ?: ""),
-                            duration,
-                        )
+                        if (fallbackToSimpMusic) {
+                            getSimpMusicLyrics(
+                                videoId,
+                                song,
+                                (artist ?: ""),
+                                duration,
+                                allowYouTubeFallback = false,
+                            )
+                        } else {
+                            getSavedLyrics(
+                                song.toTrack().copy(
+                                    durationSeconds = duration,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -1665,6 +1677,7 @@ class SharedViewModel(
         song: SongEntity,
         artist: String,
         duration: Int,
+        allowYouTubeFallback: Boolean = true,
     ) {
         viewModelScope.launch {
             lyricsCanvasRepository
@@ -1696,11 +1709,21 @@ class SharedViewModel(
                         }
 
                         else -> {
-                            getSavedLyrics(
-                                song.toTrack().copy(
-                                    durationSeconds = duration,
-                                ),
-                            )
+                            if (allowYouTubeFallback) {
+                                getYouTubeCaption(
+                                    song.videoId,
+                                    song,
+                                    artist,
+                                    duration,
+                                    fallbackToSimpMusic = false,
+                                )
+                            } else {
+                                getSavedLyrics(
+                                    song.toTrack().copy(
+                                        durationSeconds = duration,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -1748,6 +1771,7 @@ class SharedViewModel(
                                 song,
                                 artist,
                                 duration,
+                                allowYouTubeFallback = true,
                             )
                         }
                     }
@@ -2280,6 +2304,39 @@ class SharedViewModel(
     fun isUserLoggedInFlow(): Flow<Boolean> = dataStoreManager.cookie.map { it.isNotEmpty() }
 
     fun isCombineFavoriteAndYTLiked(): Boolean = runBlocking { dataStoreManager.combineLocalAndYouTubeLiked.first() == TRUE }
+
+    val karaokeEnabled: StateFlow<Boolean>
+        get() = mediaPlayerHandler.player.karaokeEnabled
+
+    val karaokeVocalReduction: StateFlow<Float>
+        get() = mediaPlayerHandler.player.karaokeVocalReduction
+
+    fun isKaraokeSupported(): Boolean = mediaPlayerHandler.player.isKaraokeSupported()
+
+    fun setKaraokeEnabled(enabled: Boolean) {
+        mediaPlayerHandler.player.setKaraoke(enabled, karaokeVocalReduction.value)
+        viewModelScope.launch {
+            dataStoreManager.setKaraokeEnabled(enabled)
+        }
+    }
+
+    fun previewKaraokeVocalReduction(level: Float) {
+        val clamped = if (level.isNaN()) 1.0f else level.coerceIn(0f, 1f)
+        val enabled = karaokeEnabled.value || clamped > 0f
+        mediaPlayerHandler.player.setKaraoke(enabled, clamped)
+    }
+
+    fun commitKaraokeVocalReduction(level: Float) {
+        val clamped = if (level.isNaN()) 1.0f else level.coerceIn(0f, 1f)
+        val enabled = karaokeEnabled.value || clamped > 0f
+        mediaPlayerHandler.player.setKaraoke(enabled, clamped)
+        viewModelScope.launch {
+            if (enabled != karaokeEnabled.value) {
+                dataStoreManager.setKaraokeEnabled(enabled)
+            }
+            dataStoreManager.setKaraokeVocalReduction(clamped)
+        }
+    }
 }
 
 sealed class UIEvent {

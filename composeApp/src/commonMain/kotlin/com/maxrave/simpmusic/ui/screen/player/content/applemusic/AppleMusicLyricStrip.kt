@@ -45,11 +45,11 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import com.maxrave.common.AppleMusicKaraokeConfig
 import com.maxrave.domain.data.model.metadata.Line
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.simpmusic.extension.ParsedRichSyncLine
 import com.maxrave.simpmusic.extension.parseRichSyncWords
-import com.maxrave.simpmusic.ui.component.AUDIO_OUTPUT_LATENCY_MS
 import com.maxrave.simpmusic.ui.component.PlayheadInterpolator
 import com.maxrave.simpmusic.ui.component.rememberLyricLayoutDirection
 import com.maxrave.simpmusic.ui.screen.player.content.NowPlayingContentState
@@ -89,7 +89,7 @@ internal fun AppleMusicLyricStrip(
     val playhead =
         rememberSweepPlayhead(
             mediaPlayerHandler = mediaPlayerHandler,
-            rawMs = state.timelineState.current - state.lyricsOffsetMs,
+            rawMs = state.timelineState.current,
             lyricsOffsetMs = state.lyricsOffsetMs,
             running = line != null && richSynced && state.controllerState.isPlaying,
         )
@@ -253,7 +253,9 @@ private fun sweepX(
         words.getOrNull(current + 1)?.startTimeMs
             ?: parsed.lineEndTimeMs.takeIf { it != Long.MAX_VALUE && it > startMs }
             ?: (startMs + LAST_WORD_FALLBACK_MS)
-    val progress = ((positionMs - startMs).toFloat() / (endMs - startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+    val progress =
+        ((positionMs + AppleMusicKaraokeConfig.WORD_HIGHLIGHT_LEAD_MS - startMs).toFloat() / (endMs - startMs).coerceAtLeast(1L))
+            .coerceIn(0f, 1f)
     val lastIndex = (layout.layoutInput.text.length).coerceAtLeast(1)
     val left = layout.getHorizontalPosition(range.first.coerceIn(0, lastIndex), usePrimaryDirection = true)
     val right = layout.getHorizontalPosition((range.last + 1).coerceIn(0, lastIndex), usePrimaryDirection = true)
@@ -261,12 +263,8 @@ private fun sweepX(
 }
 
 /**
- * The playhead the sweep is drawn from. Positions arrive every 50 ms, a frame or two late and never
- * on a frame. Restarting from each one — rememberSmoothPlayhead, which a word-at-a-time wipe can
- * afford — makes a continuous sweep stall and then jump by that much several times a second. This
- * one keeps its own time on the frame clock and only leans toward the reports, so it moves at a
- * steady speed and never steps back. A report further off than [SWEEP_SNAP_MS] is a seek, and it
- * goes straight there. While [running] is false it simply follows the reports.
+ * The playhead the sweep is drawn from. Uses the pipeline synchronized playback clock
+ * already compensated for hardware output latency.
  */
 @Composable
 internal fun rememberSweepPlayhead(
@@ -275,14 +273,15 @@ internal fun rememberSweepPlayhead(
     lyricsOffsetMs: Long,
     running: Boolean,
 ): State<Long> {
-    val playhead = remember { mutableLongStateOf(rawMs - AUDIO_OUTPUT_LATENCY_MS) }
+    val latencyMs = remember(mediaPlayerHandler) { mediaPlayerHandler.player.getAudioOutputLatencyMs() }
+    val playhead = remember { mutableLongStateOf((rawMs - latencyMs - lyricsOffsetMs).coerceAtLeast(0L)) }
     val latestRaw by rememberUpdatedState(rawMs)
     val latestOffset by rememberUpdatedState(lyricsOffsetMs)
     val interpolator = remember { PlayheadInterpolator() }
     LaunchedEffect(running) {
         interpolator.reset()
         if (!running) {
-            snapshotFlow { latestRaw - AUDIO_OUTPUT_LATENCY_MS }.collect { playhead.longValue = it }
+            snapshotFlow { latestRaw - latencyMs - latestOffset }.collect { playhead.longValue = it }
             return@LaunchedEffect
         }
         while (true) {
@@ -291,9 +290,9 @@ internal fun rememberSweepPlayhead(
                 playhead.longValue =
                     interpolator.advance(
                         frameNanos = frameNanos,
-                        reportedPosMs = player.currentPosition,
+                        reportedPosMs = player.getSynchronizedPlaybackPositionMs(),
                         speed = player.playbackParameters.speed,
-                        offsetMs = AUDIO_OUTPUT_LATENCY_MS + latestOffset,
+                        offsetMs = latestOffset,
                     )
             }
         }

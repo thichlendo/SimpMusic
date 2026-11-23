@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.maxrave.common.AppleMusicKaraokeConfig
 import com.maxrave.domain.data.player.DelayEffect
 import com.maxrave.domain.data.player.ReverbPreset
 import com.maxrave.simpmusic.ui.component.Chip
@@ -36,7 +37,6 @@ import com.maxrave.simpmusic.ui.component.RippleIconButton
 import com.maxrave.simpmusic.ui.icon.Help
 import com.maxrave.simpmusic.ui.icon.SimpIcons
 import com.maxrave.simpmusic.ui.theme.typo
-import com.maxrave.simpmusic.viewModel.MAX_KARAOKE_GUIDE_VOCAL_LEVEL
 import com.maxrave.simpmusic.viewModel.SettingsViewModel
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -48,7 +48,9 @@ import simpmusic.composeapp.generated.resources.delay_preset_slapback
 import simpmusic.composeapp.generated.resources.effect_feedback
 import simpmusic.composeapp.generated.resources.effect_mix
 import simpmusic.composeapp.generated.resources.effect_time
-import simpmusic.composeapp.generated.resources.karaoke_guide_vocal
+import simpmusic.composeapp.generated.resources.karaoke_vocal_reduction
+import simpmusic.composeapp.generated.resources.lyrics_offset
+import simpmusic.composeapp.generated.resources.lyrics_offset_reset
 import simpmusic.composeapp.generated.resources.ok
 import simpmusic.composeapp.generated.resources.reverb_help_cathedral
 import simpmusic.composeapp.generated.resources.reverb_help_damping
@@ -264,23 +266,60 @@ fun ReverbSection(viewModel: SettingsViewModel = koinViewModel()) {
 }
 
 /**
- * The Karaoke guide-vocal slider block, shown inside Settings when Karaoke Mode is enabled.
+ * Real-time Karaoke vocal reduction slider (`0%–100%`) in Settings.
  */
 @Composable
 fun KaraokeSection(viewModel: SettingsViewModel = koinViewModel()) {
-    val guideVocalLevel by viewModel.karaokeGuideVocalLevel.collectAsStateWithLifecycle()
-
+    val reduction by viewModel.karaokeVocalReduction.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.getAudioEffects() }
-
     EffectCard {
         EffectSlider(
-            label = stringResource(Res.string.karaoke_guide_vocal),
-            value = guideVocalLevel,
-            valueRange = 0f..MAX_KARAOKE_GUIDE_VOCAL_LEVEL,
-            readout = { "${(it * 100).roundToInt()} %" },
-            onValueChange = { viewModel.previewKaraokeGuideVocalLevel(it) },
-            onCommit = { viewModel.setKaraokeGuideVocalLevel(it) },
+            label = stringResource(Res.string.karaoke_vocal_reduction),
+            value = reduction.coerceIn(0f, 1f),
+            valueRange = 0f..1f,
+            readout = { "${(it * 100f).roundToInt()} %" },
+            onValueChange = { viewModel.previewKaraokeVocalReduction(it) },
+            onCommit = { viewModel.setKaraokeVocalReduction(it) },
         )
+    }
+}
+
+/**
+ * Interactive ±500 ms lyrics timing offset slider + reset button in Settings.
+ */
+@Composable
+fun LyricsOffsetSliderSection(
+    offsetMs: Int,
+    onOffsetChange: (Int) -> Unit,
+) {
+    EffectCard {
+        EffectSlider(
+            label = stringResource(Res.string.lyrics_offset),
+            value = offsetMs.toFloat().coerceIn(
+                AppleMusicKaraokeConfig.LYRICS_OFFSET_MIN_MS.toFloat(),
+                AppleMusicKaraokeConfig.LYRICS_OFFSET_MAX_MS.toFloat(),
+            ),
+            valueRange =
+                AppleMusicKaraokeConfig.LYRICS_OFFSET_MIN_MS.toFloat()..
+                    AppleMusicKaraokeConfig.LYRICS_OFFSET_MAX_MS.toFloat(),
+            readout = { raw ->
+                val ms = ((raw / AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS).roundToInt() * AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS)
+                if (ms > 0) "+$ms ms" else "$ms ms"
+            },
+            onValueChange = { raw ->
+                val snapped = (raw / AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS).roundToInt() * AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS
+                onOffsetChange(snapped)
+            },
+            onCommit = { raw ->
+                val snapped = (raw / AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS).roundToInt() * AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS
+                onOffsetChange(snapped)
+            },
+        )
+        if (offsetMs != 0) {
+            TextButton(onClick = { onOffsetChange(0) }) {
+                Text(stringResource(Res.string.lyrics_offset_reset))
+            }
+        }
     }
 }
 

@@ -358,8 +358,12 @@
     <string name="audio_reverb">Reverb</string>
     <string name="audio_reverb_description">Place the music in a room, hall or plate</string>
     <string name="karaoke_mode">Karaoke Mode (Vocal Remover)</string>
-    <string name="karaoke_mode_description">Separate center vocals while preserving bass and stereo beat</string>
-    <string name="karaoke_guide_vocal">Guide Vocal (0% - 40%)</string>
+    <string name="karaoke_mode_description">Reduce center vocals in real time while preserving bass and stereo accompaniment</string>
+    <string name="karaoke_vocal_reduction">Vocal reduction (0% - 100%)</string>
+    <string name="vocal_separation">Karaoke</string>
+    <string name="vocal_separation_reset_original">Reset to original</string>
+    <string name="return_to_current_line">Return to current line</string>
+    <string name="lyrics_offset_reset">Reset 0 ms</string>
     <string name="effect_time">Time</string>
     <string name="effect_feedback">Feedback</string>
     <string name="effect_mix">Mix</string>
@@ -521,7 +525,7 @@
     <string name="proxy_password_message">Please enter your Proxy password (optional)</string>
     <string name="five_seconds">Five seconds</string>
     <string name="lrclib" translatable="false">LRCLIB</string>
-    <string name="better_lyrics" translatable="false">BetterLyrics</string>
+    <string name="better_lyrics" translatable="false">Apple Music (BetterLyrics)</string>
     <string name="lyrics_provider_lrc">Lyrics provided by LRCLIB</string>
     <string name="sync_first">Sync this playlist to YouTube Music first</string>
     <string name="endless_queue">Endless queue</string>

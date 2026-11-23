@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.Tracks
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -21,6 +22,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import com.maxrave.common.AppleMusicKaraokeConfig
 import com.maxrave.common.MERGING_DATA_TYPE
 import com.maxrave.domain.data.player.AudioEffects
 import com.maxrave.domain.data.player.AudioOutput
@@ -48,14 +50,17 @@ import com.maxrave.media3.audio.EqualizerAudioProcessor
 import com.maxrave.media3.audio.EqualizerCurve
 import com.maxrave.media3.audio.KaraokeAudioProcessor
 import com.maxrave.media3.audio.SleepFadeAudioProcessor
+import com.maxrave.media3.audio.SynchronizedAudioSink
 import com.maxrave.media3.service.mediasourcefactory.isLiveStreamDetected
 import com.maxrave.media3.exoplayer.CrossfadeExoPlayerAdapter.Companion.SPEED_PITCH_STEP
 import com.maxrave.media3.service.mediasourcefactory.MergingMediaSourceFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
@@ -63,6 +68,7 @@ import kotlinx.coroutines.launch
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -149,11 +155,15 @@ internal class CrossfadeExoPlayerAdapter(
         coroutineScope.launch {
             dataStoreManager.karaokeEnabled.collect { enabled ->
                 internalKaraokeEnabled = (enabled == DataStoreManager.TRUE)
+                _karaokeEnabled.value = internalKaraokeEnabled
+                applyKaraokeAudioOffloadToAll()
             }
         }
         coroutineScope.launch {
-            dataStoreManager.karaokeGuideVocalLevel.collect { level ->
-                internalKaraokeGuideVocalLevel = if (level.isNaN()) 0f else level.coerceIn(0f, 0.4f)
+            dataStoreManager.karaokeVocalReduction.collect { level ->
+                internalKaraokeVocalReduction = if (level.isNaN()) 1.0f else level.coerceIn(0f, 1f)
+                _karaokeVocalReduction.value = internalKaraokeVocalReduction
+                applyKaraokeAudioOffloadToAll()
             }
         }
     }
@@ -199,11 +209,19 @@ internal class CrossfadeExoPlayerAdapter(
     @Volatile
     private var internalAudioEffects: AudioEffects = AudioEffects.NONE
 
+    private val _karaokeEnabled = MutableStateFlow(false)
+    override val karaokeEnabled: StateFlow<Boolean> = _karaokeEnabled
+
+    private val _karaokeVocalReduction = MutableStateFlow(1.0f)
+    override val karaokeVocalReduction: StateFlow<Float> = _karaokeVocalReduction
+
     @Volatile
     private var internalKaraokeEnabled = false
 
     @Volatile
-    private var internalKaraokeGuideVocalLevel = 0.0f
+    private var internalKaraokeVocalReduction = 1.0f
+
+    private val playerSinks = ConcurrentHashMap<ExoPlayer, AtomicReference<SynchronizedAudioSink?>>()
 
     @Volatile
     private var internalRepeatMode = PlayerConstants.REPEAT_MODE_OFF
@@ -593,10 +611,8 @@ internal class CrossfadeExoPlayerAdapter(
     )
 
     /**
-     * Create a new ExoPlayer instance with a per-player [CrossfadeFilterAudioProcessor].
-     *
-     * Each player gets its own filter instance so the fade-out player can have
-     * an independent low-pass filter while the fade-in player has a high-pass filter.
+     * Create a new ExoPlayer instance with a per-player [CrossfadeFilterAudioProcessor],
+     * [KaraokeAudioProcessor], and [SynchronizedAudioSink].
      *
      * Audio focus is NOT handled per-player: it is managed once at the adapter level
      * (see the Audio Focus section) so it survives every player swap (#2155).
@@ -604,11 +620,11 @@ internal class CrossfadeExoPlayerAdapter(
     private fun createExoPlayerInstance(): PlayerWithFilter {
         val crossfadeFilter = CrossfadeFilterAudioProcessor()
         val sleepFade = SleepFadeAudioProcessor { internalSleepFadeFactor }
+        val sinkRef = AtomicReference<SynchronizedAudioSink?>(null)
         val karaoke =
-            KaraokeAudioProcessor(
-                enabledProvider = { internalKaraokeEnabled },
-                guideVocalProvider = { internalKaraokeGuideVocalLevel },
-            )
+            KaraokeAudioProcessor {
+                if (internalKaraokeEnabled) internalKaraokeVocalReduction else 0f
+            }
         val equalizer = EqualizerAudioProcessor { internalEqualizerCurve }
         val echo = EchoAudioProcessor { internalAudioEffects }
         val reverb = ConvolutionReverbAudioProcessor { internalAudioEffects }
@@ -619,34 +635,28 @@ internal class CrossfadeExoPlayerAdapter(
                     context: Context,
                     enableFloatOutput: Boolean,
                     enableAudioTrackPlaybackParams: Boolean,
-                ): AudioSink =
-                    DefaultAudioSink
-                        .Builder(context)
-                        .setEnableFloatOutput(enableFloatOutput)
-                        .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
-                        .setAudioProcessorChain(
-                            DefaultAudioSink.DefaultAudioProcessorChain(
-                                // Karaoke runs first on raw stereo PCM before reverb decorrelates center
-                                // vocals or EQ clips. Equalizer next, matching the desktop graph, where the ten
-                                // `equalizer` entries sit ahead of everything else in mpv's `af`
-                                // list — it decides which stage a boost can clip in, and the
-                                // preamp that makes room for the boost belongs with it. Then the
-                                // two effects, and only then the crossfade filter: an echo tail
-                                // and a reverb tail belong to the track that caused them, so the
-                                // crossfade has to be able to sweep them out along with it rather
-                                // than the other way round. The sleep fade stays last, because it
-                                // is the master attenuation and has to survive everything above.
-                                arrayOf(karaoke, equalizer, echo, reverb, crossfadeFilter, sleepFade),
-                                SilenceSkippingAudioProcessor(
-                                    2_000_000,
-                                    (20_000 / 2_000_000).toFloat(),
-                                    2_000_000,
-                                    0,
-                                    256,
+                ): AudioSink {
+                    val defaultSink =
+                        DefaultAudioSink
+                            .Builder(context)
+                            .setEnableFloatOutput(enableFloatOutput)
+                            .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+                            .setAudioProcessorChain(
+                                DefaultAudioSink.DefaultAudioProcessorChain(
+                                    // Karaoke runs first on stereo PCM before EQ/FX/crossfade.
+                                    arrayOf(karaoke, equalizer, echo, reverb, crossfadeFilter, sleepFade),
+                                    SilenceSkippingAudioProcessor(
+                                        2_000_000,
+                                        (20_000 / 2_000_000).toFloat(),
+                                        2_000_000,
+                                        0,
+                                        256,
+                                    ),
+                                    SonicAudioProcessor(),
                                 ),
-                                SonicAudioProcessor(),
-                            ),
-                        ).build()
+                            ).build()
+                    return SynchronizedAudioSink(defaultSink).also { sinkRef.set(it) }
+                }
             }
 
         val player =
@@ -673,8 +683,42 @@ internal class CrossfadeExoPlayerAdapter(
         // The output the user picked, if any: a player built for the next track, a crossfade or a
         // precache starts where the others are playing rather than back on the system's choice.
         outputRouter.preferredDevice?.let { player.setPreferredAudioDevice(it) }
+        applyKaraokeAudioOffload(player, internalKaraokeEnabled && internalKaraokeVocalReduction > 0f)
+        playerSinks[player] = sinkRef
 
         return PlayerWithFilter(player, crossfadeFilter)
+    }
+
+    private fun applyKaraokeAudioOffload(
+        player: ExoPlayer?,
+        disableOffload: Boolean,
+    ) {
+        if (player == null) return
+        val prefs =
+            if (disableOffload) {
+                AudioOffloadPreferences
+                    .Builder()
+                    .setAudioOffloadMode(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
+                    .build()
+            } else {
+                AudioOffloadPreferences.DEFAULT
+            }
+        runCatching {
+            player.trackSelectionParameters =
+                player.trackSelectionParameters
+                    .buildUpon()
+                    .setAudioOffloadPreferences(prefs)
+                    .build()
+        }
+    }
+
+    private fun applyKaraokeAudioOffloadToAll() {
+        val disable = internalKaraokeEnabled && internalKaraokeVocalReduction > 0f
+        coroutineScope.launch {
+            applyKaraokeAudioOffload(currentPlayer, disable)
+            applyKaraokeAudioOffload(secondaryPlayer, disable)
+            precachedPlayers.values.forEach { applyKaraokeAudioOffload(it.player, disable) }
+        }
     }
 
     // ========== Playback Control ==========
@@ -1559,12 +1603,55 @@ internal class CrossfadeExoPlayerAdapter(
         internalAudioEffects = effects
     }
 
+    override val karaokeEnabled: StateFlow<Boolean>
+        get() = _karaokeEnabled
+
+    override val karaokeVocalReduction: StateFlow<Float>
+        get() = _karaokeVocalReduction
+
+    override fun isKaraokeSupported(): Boolean = true
+
     override fun setKaraoke(
         enabled: Boolean,
-        guideVocalLevel: Float,
+        vocalReduction: Float,
     ) {
+        val clamped = if (vocalReduction.isNaN()) 1.0f else vocalReduction.coerceIn(0f, 1f)
         internalKaraokeEnabled = enabled
-        internalKaraokeGuideVocalLevel = if (guideVocalLevel.isNaN()) 0f else guideVocalLevel.coerceIn(0f, 0.4f)
+        internalKaraokeVocalReduction = clamped
+        _karaokeEnabled.value = enabled
+        _karaokeVocalReduction.value = clamped
+        applyKaraokeAudioOffloadToAll()
+    }
+
+    override fun getSynchronizedPlaybackPositionMs(): Long {
+        castRemotePlayer?.let { remote ->
+            return (remote.currentPosition - getAudioOutputLatencyMs()).coerceAtLeast(0L)
+        }
+        val timelinePlayer = if (isCrossfading) secondaryPlayer ?: currentPlayer else currentPlayer
+        val playerPos =
+            if (Looper.myLooper() == Looper.getMainLooper() && timelinePlayer != null) {
+                runCatching { timelinePlayer.currentPosition }.getOrDefault(cachedPosition)
+            } else {
+                cachedPosition
+            }
+        val sinkPos =
+            timelinePlayer
+                ?.let { playerSinks[it]?.get()?.getLastSynchronizedPositionMs() }
+                ?.takeIf { it > 0L }
+        val basePos =
+            if (sinkPos != null && kotlin.math.abs(sinkPos - playerPos) <= AppleMusicKaraokeConfig.PLAYHEAD_SNAP_THRESHOLD_MS.toLong()) {
+                sinkPos
+            } else {
+                playerPos
+            }
+        return (basePos - getAudioOutputLatencyMs()).coerceAtLeast(0L)
+    }
+
+    override fun getAudioOutputLatencyMs(): Long {
+        val timelinePlayer = if (isCrossfading) secondaryPlayer ?: currentPlayer else currentPlayer
+        return timelinePlayer
+            ?.let { playerSinks[it]?.get()?.estimatedOutputLatencyMs }
+            ?: AppleMusicKaraokeConfig.AUDIO_OUTPUT_LATENCY_MS
     }
 
     override var skipSilenceEnabled: Boolean
@@ -1596,6 +1683,7 @@ internal class CrossfadeExoPlayerAdapter(
 
         // Cancel crossfade
         crossfadeJob?.cancel()
+        playerSinks.remove(secondaryPlayer)
         secondaryPlayer?.release()
         secondaryPlayer = null
         secondaryPlayerFilter = null
@@ -1606,6 +1694,7 @@ internal class CrossfadeExoPlayerAdapter(
         coroutineScope.cancel()
         cleanupCurrentPlayerInternal()
         clearAllPrecacheInternal()
+        playerSinks.clear()
         outputRouter.release()
         listeners.clear()
     }
@@ -1756,6 +1845,7 @@ internal class CrossfadeExoPlayerAdapter(
                             if (cached.player.playerError == null) {
                                 cached
                             } else {
+                                playerSinks.remove(cached.player)
                                 cached.player.release()
                                 null
                             }
@@ -1807,6 +1897,7 @@ internal class CrossfadeExoPlayerAdapter(
 
                     // 6. NOW release old player (it has no listeners anymore)
                     if (oldPlayer != null && oldPlayer !== player) {
+                        playerSinks.remove(oldPlayer)
                         try {
                             oldPlayer.stop()
                             oldPlayer.release()
@@ -2090,6 +2181,7 @@ internal class CrossfadeExoPlayerAdapter(
     // ========== Internal: Player Cleanup ==========
 
     private fun cleanupPlayerInternal(player: ExoPlayer) {
+        playerSinks.remove(player)
         try {
             player.stop()
             player.release()
@@ -2597,7 +2689,7 @@ internal class CrossfadeExoPlayerAdapter(
                     currentPlayer?.playbackParameters =
                         PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
                     // Cleanup player
-                    nextPlayer.release()
+                    cleanupPlayerInternal(nextPlayer)
                     secondaryPlayer = null
                     secondaryPlayerFilter = null
                     setCrossfading(false)
@@ -3105,6 +3197,7 @@ internal class CrossfadeExoPlayerAdapter(
         stopPositionUpdates()
 
         // Cleanup the old current player manually
+        playerSinks.remove(currentPlayer)
         currentPlayer?.let { oldPlayer ->
             try {
                 oldPlayer.stop()
