@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.maxrave.common.AppleMusicKaraokeConfig
 import com.maxrave.domain.data.player.DelayEffect
 import com.maxrave.domain.data.player.ReverbPreset
 import com.maxrave.simpmusic.ui.component.Chip
@@ -47,6 +48,9 @@ import simpmusic.composeapp.generated.resources.delay_preset_slapback
 import simpmusic.composeapp.generated.resources.effect_feedback
 import simpmusic.composeapp.generated.resources.effect_mix
 import simpmusic.composeapp.generated.resources.effect_time
+import simpmusic.composeapp.generated.resources.karaoke_vocal_reduction
+import simpmusic.composeapp.generated.resources.lyrics_offset
+import simpmusic.composeapp.generated.resources.lyrics_offset_reset
 import simpmusic.composeapp.generated.resources.ok
 import simpmusic.composeapp.generated.resources.reverb_help_cathedral
 import simpmusic.composeapp.generated.resources.reverb_help_damping
@@ -262,6 +266,64 @@ fun ReverbSection(viewModel: SettingsViewModel = koinViewModel()) {
 }
 
 /**
+ * Real-time Karaoke vocal reduction slider (`0%–100%`) in Settings.
+ */
+@Composable
+fun KaraokeSection(viewModel: SettingsViewModel = koinViewModel()) {
+    val reduction by viewModel.karaokeVocalReduction.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { viewModel.getAudioEffects() }
+    EffectCard {
+        EffectSlider(
+            label = stringResource(Res.string.karaoke_vocal_reduction),
+            value = reduction.coerceIn(0f, 1f),
+            valueRange = 0f..1f,
+            readout = { "${(it * 100f).roundToInt()} %" },
+            onValueChange = { viewModel.previewKaraokeVocalReduction(it) },
+            onCommit = { viewModel.setKaraokeVocalReduction(it) },
+        )
+    }
+}
+
+/**
+ * Interactive ±500 ms lyrics timing offset slider + reset button in Settings.
+ */
+@Composable
+fun LyricsOffsetSliderSection(
+    offsetMs: Int,
+    onOffsetChange: (Int) -> Unit,
+) {
+    EffectCard {
+        EffectSlider(
+            label = stringResource(Res.string.lyrics_offset),
+            value = offsetMs.toFloat().coerceIn(
+                AppleMusicKaraokeConfig.LYRICS_OFFSET_MIN_MS.toFloat(),
+                AppleMusicKaraokeConfig.LYRICS_OFFSET_MAX_MS.toFloat(),
+            ),
+            valueRange =
+                AppleMusicKaraokeConfig.LYRICS_OFFSET_MIN_MS.toFloat()..
+                    AppleMusicKaraokeConfig.LYRICS_OFFSET_MAX_MS.toFloat(),
+            readout = { raw ->
+                val ms = ((raw / AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS).roundToInt() * AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS)
+                if (ms > 0) "+$ms ms" else "$ms ms"
+            },
+            onValueChange = { raw ->
+                val snapped = (raw / AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS).roundToInt() * AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS
+                onOffsetChange(snapped)
+            },
+            onCommit = { raw ->
+                val snapped = (raw / AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS).roundToInt() * AppleMusicKaraokeConfig.LYRICS_OFFSET_STEP_MS
+                onOffsetChange(snapped)
+            },
+        )
+        if (offsetMs != 0) {
+            TextButton(onClick = { onOffsetChange(0) }) {
+                Text(stringResource(Res.string.lyrics_offset_reset))
+            }
+        }
+    }
+}
+
+/**
  * What the four rooms and the mix slider actually do, in the user's language.
  *
  * The three figures under each preset are read off [ReverbPreset] itself rather than typed into
@@ -402,6 +464,7 @@ private fun EffectSlider(
     onCommit: (Float) -> Unit,
     modifier: Modifier = Modifier,
     snap: (Float) -> Float = { it },
+    onValueChange: ((Float) -> Unit)? = null,
 ) {
     var draft by remember { mutableStateOf<Float?>(null) }
     LaunchedEffect(value) { draft = null }
@@ -421,7 +484,11 @@ private fun EffectSlider(
         ) {
             Slider(
                 value = shown,
-                onValueChange = { draft = snap(it).coerceIn(valueRange.start, valueRange.endInclusive) },
+                onValueChange = {
+                    val snapped = snap(it).coerceIn(valueRange.start, valueRange.endInclusive)
+                    draft = snapped
+                    onValueChange?.invoke(snapped)
+                },
                 onValueChangeFinished = { draft?.let(onCommit) },
                 valueRange = valueRange,
                 modifier = Modifier.weight(1f),

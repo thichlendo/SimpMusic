@@ -175,9 +175,9 @@ fun FullscreenLyricsContent(
     // the edge. This sheet's own 50dp then stacked on top of it, insetting the text by 70dp.
     val fullscreenLyricsStyle by sharedViewModel
         .getLyricsStyle()
-        .collectAsStateWithLifecycle(DataStoreManager.LYRICS_STYLE_CLASSIC)
+        .collectAsStateWithLifecycle(DataStoreManager.LYRICS_STYLE_APPLE_MUSIC)
     val fullscreenAppleLyrics =
-        fullscreenLyricsStyle == DataStoreManager.LYRICS_STYLE_APPLE_MUSIC && isLyricsBlurSupported()
+        fullscreenLyricsStyle == DataStoreManager.LYRICS_STYLE_APPLE_MUSIC
     val screenDataState by sharedViewModel.nowPlayingScreenData.collectAsStateWithLifecycle()
     val timelineState by sharedViewModel.timeline.collectAsStateWithLifecycle()
     // Same correction LyricsView applies to the sheet itself, so the line the share picker opens on
@@ -313,6 +313,7 @@ fun FullscreenLyricsContent(
                 // chrome draws from it, and so does the lyrics timing button on both platforms.
                 AnimatedLyricsGradientBackground(
                     color = color,
+                    bitmap = screenDataState.bitmap,
                     modifier = if (LocalLiquidGlassEnabled.current) Modifier.layerBackdrop(backdrop) else Modifier,
                 )
 
@@ -1191,111 +1192,17 @@ private fun FullscreenLyricsList(
 }
 
 /**
- * The fullscreen lyrics page's background: a gradient from [color] down to black that drifts and
- * turns on a loop, and glides to a new [color] when the track changes.
+ * Soft multi-color drifting lyrics backdrop without a harsh black bottom overlay.
  */
 @Composable
 internal fun AnimatedLyricsGradientBackground(
     color: Color,
+    bitmap: androidx.compose.ui.graphics.ImageBitmap? = null,
     modifier: Modifier = Modifier,
 ) {
-    // Animated gradient colors - SMOOTH ANIMATION
-    val startColor = remember { Animatable(color) }
-    val midColor1 = remember { Animatable(color.copy(alpha = 0.95f)) }
-    val midColor2 = remember { Animatable(color.copy(alpha = 0.85f)) }
-    val endColor = remember { Animatable(Color.Black) }
-
-    // Dynamic gradient animation - MULTIPLE DIRECTIONS
-    // Replaces the previous `while(true) { delay(16) }` loop with a Compose
-    // infinite transition.
-    val gradientTransition = rememberInfiniteTransition(label = "lyricsGradient")
-    val animatedAngle by gradientTransition.animateFloat(
-        initialValue = -45f,
-        targetValue = 45f,
-        animationSpec =
-            infiniteRepeatable(
-                animation = tween(durationMillis = 6000, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-        label = "lyricsGradientAngle",
-    )
-    val animatedOffsetX by gradientTransition.animateFloat(
-        initialValue = -1500f,
-        targetValue = 1500f,
-        animationSpec =
-            infiniteRepeatable(
-                animation = tween(durationMillis = 8000, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-        label = "lyricsGradientOffsetX",
-    )
-    val animatedOffsetY by gradientTransition.animateFloat(
-        initialValue = -1000f,
-        targetValue = 1000f,
-        animationSpec =
-            infiniteRepeatable(
-                animation = tween(durationMillis = 8000, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-        label = "lyricsGradientOffsetY",
-    )
-    val gradientAngle = animatedAngle
-    val gradientOffsetX = animatedOffsetX
-    val gradientOffsetY = animatedOffsetY
-
-    // Smooth color animation based on lyrics color
-    LaunchedEffect(color) {
-        launch {
-            startColor.animateTo(
-                targetValue = color,
-                animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            )
-        }
-        launch {
-            midColor1.animateTo(
-                targetValue = color.copy(alpha = 0.95f),
-                animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            )
-        }
-        launch {
-            midColor2.animateTo(
-                targetValue = color.copy(alpha = 0.85f),
-                animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            )
-        }
-        launch {
-            endColor.animateTo(
-                targetValue = Color.Black,
-                animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            )
-        }
-    }
-
-    Box(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        colors =
-                            listOf(
-                                startColor.value,
-                                midColor1.value,
-                                midColor2.value,
-                                endColor.value.copy(alpha = 0.9f),
-                                endColor.value,
-                            ),
-                        start =
-                            Offset(
-                                x = gradientOffsetX + (cos(gradientAngle * PI.toFloat() / 180f) * 800f),
-                                y = gradientOffsetY + (sin(gradientAngle * PI.toFloat() / 180f) * 800f),
-                            ),
-                        end =
-                            Offset(
-                                x = gradientOffsetX + 2500f + (cos((gradientAngle + 180f) * PI.toFloat() / 180f) * 800f),
-                                y = gradientOffsetY + 2500f + (sin((gradientAngle + 180f) * PI.toFloat() / 180f) * 800f),
-                            ),
-                    ),
-                ),
+    DynamicLyricsBackdrop(
+        bitmap = bitmap,
+        fallbackSeedColor = color,
+        modifier = modifier,
     )
 }

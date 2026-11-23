@@ -112,7 +112,7 @@ class SettingsViewModel(
     val sponsorBlockCategories: StateFlow<ArrayList<String>?> = _sponsorBlockCategories
     private var _sendBackToGoogle: MutableStateFlow<String?> = MutableStateFlow(null)
     val sendBackToGoogle: StateFlow<String?> = _sendBackToGoogle
-    private var _mainLyricsProvider: MutableStateFlow<String?> = MutableStateFlow(null)
+    private var _mainLyricsProvider: MutableStateFlow<String?> = MutableStateFlow(DataStoreManager.BETTER_LYRICS)
     val mainLyricsProvider: StateFlow<String?> = _mainLyricsProvider
 
     private var _translationLanguage: MutableStateFlow<String?> = MutableStateFlow(null)
@@ -1874,6 +1874,12 @@ class SettingsViewModel(
     private var _reverbMix: MutableStateFlow<Float> = MutableStateFlow(DEFAULT_REVERB_MIX)
     val reverbMix: StateFlow<Float> = _reverbMix
 
+    private var _karaokeEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val karaokeEnabled: StateFlow<Boolean> = _karaokeEnabled
+
+    private var _karaokeVocalReduction: MutableStateFlow<Float> = MutableStateFlow(1.0f)
+    val karaokeVocalReduction: StateFlow<Float> = _karaokeVocalReduction
+
     /**
      * Guards the effect collectors the same way [equalizerCollectorsStarted] guards the curve's.
      *
@@ -1902,6 +1908,12 @@ class SettingsViewModel(
                 }
             }
             launch { dataStoreManager.reverbMix.collect { _reverbMix.emit(it) } }
+            launch { dataStoreManager.karaokeEnabled.collect { _karaokeEnabled.emit(it == DataStoreManager.TRUE) } }
+            launch {
+                dataStoreManager.karaokeVocalReduction.collect {
+                    _karaokeVocalReduction.emit(if (it.isNaN()) 1.0f else it.coerceIn(0f, 1f))
+                }
+            }
         }
     }
 
@@ -1931,6 +1943,25 @@ class SettingsViewModel(
 
     fun setReverbMix(mix: Float) {
         viewModelScope.launch { dataStoreManager.setReverbMix(mix) }
+    }
+
+    fun setKaraokeEnabled(enabled: Boolean) {
+        _karaokeEnabled.value = enabled
+        mediaPlayerHandler.player.setKaraoke(enabled, _karaokeVocalReduction.value)
+        viewModelScope.launch { dataStoreManager.setKaraokeEnabled(enabled) }
+    }
+
+    fun previewKaraokeVocalReduction(level: Float) {
+        val clamped = if (level.isNaN()) 1.0f else level.coerceIn(0f, 1f)
+        _karaokeVocalReduction.value = clamped
+        mediaPlayerHandler.player.setKaraoke(_karaokeEnabled.value, clamped)
+    }
+
+    fun setKaraokeVocalReduction(level: Float) {
+        val clamped = if (level.isNaN()) 1.0f else level.coerceIn(0f, 1f)
+        _karaokeVocalReduction.value = clamped
+        mediaPlayerHandler.player.setKaraoke(_karaokeEnabled.value, clamped)
+        viewModelScope.launch { dataStoreManager.setKaraokeVocalReduction(clamped) }
     }
 
     /**
