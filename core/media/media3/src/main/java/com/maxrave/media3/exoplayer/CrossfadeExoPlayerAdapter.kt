@@ -1603,12 +1603,6 @@ internal class CrossfadeExoPlayerAdapter(
         internalAudioEffects = effects
     }
 
-    override val karaokeEnabled: StateFlow<Boolean>
-        get() = _karaokeEnabled
-
-    override val karaokeVocalReduction: StateFlow<Float>
-        get() = _karaokeVocalReduction
-
     override fun isKaraokeSupported(): Boolean = true
 
     override fun setKaraoke(
